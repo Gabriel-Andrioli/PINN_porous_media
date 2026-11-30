@@ -1,0 +1,49 @@
+{
+  "strategy": "1 - Space-Time Sliding Window (Top-k)",
+  "device": "cuda (NVIDIA GeForce RTX 3060)",
+  "piann_epochs": 800,
+  "sr_iterations": 200,
+  "window_config": {
+    "window_t": 5,
+    "window_x": 5,
+    "top_k_fraction": 0.15,
+    "window_weight": 1.0
+  },
+  "baseline": {
+    "name": "Symbolic (PIANN (Upwind))",
+    "raw_global_mse": 0.0006234002765295502,
+    "raw_pre_breakthrough_mse": 0.0018374185950106197,
+    "global_mse": 0.0004875326611107643,
+    "relative_l2_error": 0.030459705041015826,
+    "pre_breakthrough_mse": 0.0015958397682089352,
+    "post_breakthrough_mse": 7.513931893470067e-05,
+    "distillation_mse": 4.920689111761505e-05
+  },
+  "strategy1": {
+    "name": "Symbolic (PIANN (Janela Top-k))",
+    "global_mse": 0.0007586440618949287,
+    "relative_l2_error": 0.038058386445881824,
+    "pre_breakthrough_mse": 0.002450215971124596,
+    "post_breakthrough_mse": 0.00012922195613505254,
+    "source_pinn_name": "PIANN (Janela Top-k)",
+    "raw_global_mse": 0.0006031513045747886,
+    "raw_pre_breakthrough_mse": 0.0018068354849631878,
+    "raw_post_breakthrough_mse": 0.00015526881884887268,
+    "raw_relative_l2_error": 0.03387494343014786,
+    "equation_str": "sqrt(tanh(0.494771942789322*sqrt(x)/tanh(Min(t, x) - (-sqrt(t) - t - 0.106825896)/(x + 2.5498755))))",
+    "latex_expr": "\\sqrt{\\tanh{\\left(\\frac{0.494771942789322 \\sqrt{x}}{\\tanh{\\left(\\min\\left(t, x\\right) - \\frac{- \\sqrt{t} - t - 0.106825896}{x + 2.5498755} \\right)}} \\right)}}",
+    "distillation_mse": 0.00023784586865675548,
+    "sr_elapsed_seconds": 59.9447660446167,
+    "pinn_elapsed_seconds": 71.39452815055847,
+    "final_loss": 0.0015020567225292325
+  },
+  "window_map_stats": {
+    "shape": [
+      96,
+      60
+    ],
+    "min": 7.482548625148411e-08,
+    "median": 5.836712443851866e-05,
+    "max": 0.06493351608514786
+  }
+}

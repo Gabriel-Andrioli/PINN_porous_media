@@ -123,6 +123,18 @@ class PIANNConfig:
 
 
 @dataclass
+class SlidingWindowConfig:
+    """
+    Hyperparameters for Strategy 1: sliding-window Top-k residual aggregation.
+    """
+
+    window_t: int = 5
+    window_x: int = 5
+    top_k_fraction: float = 0.15
+    window_weight: float = 1.0
+
+
+@dataclass
 class SymbolicConfig:
     """
     Hyperparameters for PySR symbolic regression distillation of trained PINNs.

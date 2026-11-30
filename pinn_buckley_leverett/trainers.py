@@ -7,15 +7,21 @@ with Adam followed by L-BFGS refinement.
 
 from dataclasses import dataclass
 import time
-from typing import List
+from typing import Callable, List
 
 import torch
 import torch.nn as nn
 
-from .config import PIANNConfig, ReservoirParams, TrainingConfig
+from .config import (
+    PIANNConfig,
+    ReservoirParams,
+    SlidingWindowConfig,
+    TrainingConfig,
+)
 from .losses import (
     compute_ic_bc_losses,
     compute_piann_residual_loss,
+    compute_piann_sliding_window_loss,
     compute_strong_pde_loss,
 )
 from .models import PIANN
@@ -120,15 +126,15 @@ def train_vanilla_pinn(
     )
 
 
-def train_piann(
+def _run_piann_loop(
     model: PIANN,
+    model_name: str,
     params: ReservoirParams,
     config: PIANNConfig,
     device: torch.device,
+    loss_fn: Callable[[torch.Tensor, float, float], torch.Tensor],
 ) -> TrainingResult:
-    """
-    Train an Attention-GRU PIANN using upwind finite-difference PDE residuals.
-    """
+    """Shared Adam + CosineAnnealingLR optimization loop for discrete-grid PIANNs."""
     start_time = time.time()
     if model.n_spatial != config.n_spatial:
         raise ValueError(
@@ -136,8 +142,6 @@ def train_piann(
         )
 
     s_entry = inlet_saturation(params)
-    model_name = "PIANN (Upwind)"
-
     x_grid = model.x_grid
     t_grid = torch.linspace(0.0, 1.0, config.n_time, device=device)[:, None]
     dx = 1.0 / (config.n_spatial - 1)
@@ -159,7 +163,7 @@ def train_piann(
         optimizer.zero_grad()
 
         u_grid = model(t_grid, x_grid, s_inlet=s_entry)
-        loss = compute_piann_residual_loss(u_grid, params, dx, dt)
+        loss = loss_fn(u_grid, dx, dt)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), config.grad_clip_norm)
         optimizer.step()
@@ -168,7 +172,7 @@ def train_piann(
         loss_val = float(loss.item())
         loss_history.append(loss_val)
         if (epoch + 1) % config.log_interval == 0:
-            print(f"Epoch [{epoch + 1}/{config.n_epochs}]  residual_mse={loss_val:.6f}")
+            print(f"Epoch [{epoch + 1}/{config.n_epochs}]  loss={loss_val:.6f}")
 
     elapsed = time.time() - start_time
     print(f"{model_name} finished in {elapsed:.1f}s | final loss={loss_history[-1]:.6f}\n")
@@ -179,4 +183,52 @@ def train_piann(
         loss_history=loss_history,
         elapsed_seconds=elapsed,
         final_loss=loss_history[-1],
+    )
+
+
+def train_piann(
+    model: PIANN,
+    params: ReservoirParams,
+    config: PIANNConfig,
+    device: torch.device,
+) -> TrainingResult:
+    """
+    Train an Attention-GRU PIANN using global upwind finite-difference PDE residuals.
+    """
+    return _run_piann_loop(
+        model=model,
+        model_name="PIANN (Upwind)",
+        params=params,
+        config=config,
+        device=device,
+        loss_fn=lambda u_grid, dx, dt: compute_piann_residual_loss(u_grid, params, dx, dt),
+    )
+
+
+def train_piann_sliding_window(
+    model: PIANN,
+    params: ReservoirParams,
+    piann_config: PIANNConfig,
+    window_config: SlidingWindowConfig,
+    device: torch.device,
+) -> TrainingResult:
+    """
+    Train an Attention-GRU PIANN using Strategy 1 sliding-window Top-k residual loss.
+    """
+    return _run_piann_loop(
+        model=model,
+        model_name="PIANN (Janela Top-k)",
+        params=params,
+        config=piann_config,
+        device=device,
+        loss_fn=lambda u_grid, dx, dt: compute_piann_sliding_window_loss(
+            u_grid,
+            params,
+            dx,
+            dt,
+            window_t=window_config.window_t,
+            window_x=window_config.window_x,
+            top_k_fraction=window_config.top_k_fraction,
+            window_weight=window_config.window_weight,
+        ),
     )

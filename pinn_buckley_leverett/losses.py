@@ -9,6 +9,7 @@ from typing import Tuple
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from .config import ReservoirParams
 from .physics import fractional_flow_derivative_torch, fractional_flow_torch
@@ -66,14 +67,14 @@ def compute_ic_bc_losses(
     return loss_ic, loss_bc
 
 
-def compute_piann_residual_loss(
+def compute_piann_residual_map(
     u_grid: torch.Tensor,
     params: ReservoirParams,
     dx: float,
     dt: float,
 ) -> torch.Tensor:
     """
-    Compute upwind conservative finite-difference PDE residual MSE for PIANN.
+    Compute the 2D upwind conservative PDE residual tensor of shape (n_t - 1, n_x - 1).
 
     Since df_w/dS >= 0 on [0, 1], characteristics propagate strictly left-to-right,
     relying purely on f_w(S) without any analytical shock information.
@@ -81,4 +82,49 @@ def compute_piann_residual_loss(
     fw = fractional_flow_torch(u_grid, params)
     du_dt = (u_grid[1:, 1:] - u_grid[:-1, 1:]) / dt
     df_dx = (fw[1:, 1:] - fw[1:, :-1]) / dx
-    return torch.mean((du_dt + df_dx) ** 2)
+    return du_dt + df_dx
+
+
+def compute_piann_residual_loss(
+    u_grid: torch.Tensor,
+    params: ReservoirParams,
+    dx: float,
+    dt: float,
+) -> torch.Tensor:
+    """Compute global upwind finite-difference PDE residual MSE for PIANN."""
+    residual_map = compute_piann_residual_map(u_grid, params, dx, dt)
+    return torch.mean(residual_map ** 2)
+
+
+def compute_sliding_window_map(
+    residual_map: torch.Tensor,
+    window_t: int = 5,
+    window_x: int = 5,
+) -> torch.Tensor:
+    """
+    Aggregate squared PDE residuals over a sliding space-time window via 2D average pooling.
+    """
+    sq_map = (residual_map ** 2).unsqueeze(0).unsqueeze(0)
+    pooled = F.avg_pool2d(sq_map, kernel_size=(window_t, window_x), stride=1)
+    return pooled.squeeze(0).squeeze(0)
+
+
+def compute_piann_sliding_window_loss(
+    u_grid: torch.Tensor,
+    params: ReservoirParams,
+    dx: float,
+    dt: float,
+    window_t: int = 5,
+    window_x: int = 5,
+    top_k_fraction: float = 0.15,
+    window_weight: float = 1.0,
+) -> torch.Tensor:
+    """
+    Compute global residual MSE augmented with the worst Top-k sliding windows.
+    """
+    residual_map = compute_piann_residual_map(u_grid, params, dx, dt)
+    global_mse = torch.mean(residual_map ** 2)
+    window_map = compute_sliding_window_map(residual_map, window_t=window_t, window_x=window_x)
+    k = max(1, int(top_k_fraction * window_map.numel()))
+    topk_mse = torch.topk(window_map.reshape(-1), k=k).values.mean()
+    return global_mse + window_weight * topk_mse

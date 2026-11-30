@@ -25,6 +25,8 @@ _MODEL_STYLES: Dict[str, Tuple[str, str, float]] = {
     "Symbolic (Vanilla PINN)": ("#d62728", "--", 1.8),
     "PIANN (Upwind)": ("#ff7f0e", "--", 2.0),
     "Symbolic (PIANN (Upwind))": ("#ff7f0e", "--", 2.0),
+    "PIANN (Janela Top-k)": ("#17becf", "--", 2.1),
+    "Symbolic (PIANN (Janela Top-k))": ("#17becf", "--", 2.1),
 }
 
 
@@ -313,3 +315,128 @@ def save_simulation_frames(
         model_names=model_names,
         model_frames=model_frames,
     )
+
+
+def save_strategy1_sliding_window_plot(
+    x_grid: np.ndarray,
+    t_snapshots: Sequence[float],
+    welge: WelgeSolution,
+    upwind_at_snapshots: Sequence[np.ndarray],
+    baseline_snaps: Sequence[np.ndarray],
+    strategy_snaps: Sequence[np.ndarray],
+    window_map: np.ndarray,
+    baseline_metrics: Dict[str, float],
+    strategy_metrics: Dict[str, float],
+    output_path: Path,
+) -> None:
+    """
+    Save Strategy 1 diagnostic figure: snapshots, sliding-window heatmap, and error bars.
+    """
+    fig = plt.figure(figsize=(15.5, 8.6))
+    gs_top = fig.add_gridspec(1, 3, top=0.90, bottom=0.54, left=0.06, right=0.97, wspace=0.18)
+    gs_bot = fig.add_gridspec(1, 2, top=0.42, bottom=0.08, left=0.06, right=0.97, wspace=0.34)
+
+    # Top row: three spatial saturation snapshot panels
+    for idx, t_val in enumerate(t_snapshots):
+        ax = fig.add_subplot(gs_top[0, idx])
+        analytic = welge.evaluate(x_grid, t_val)
+        ax.plot(x_grid, analytic, "b-", lw=2.2, label="Analítico (Welge)")
+        ax.plot(x_grid, upwind_at_snapshots[idx], "g-.", lw=1.6, label="Upwind (FVM)")
+        ax.plot(
+            x_grid,
+            baseline_snaps[idx],
+            color="#ff7f0e",
+            linestyle="--",
+            lw=2.0,
+            label="Symbolic (PIANN Baseline)",
+        )
+        ax.plot(
+            x_grid,
+            strategy_snaps[idx],
+            color="#17becf",
+            linestyle="--",
+            lw=2.1,
+            label="Symbolic (PIANN - Janela Top-k)",
+        )
+        regime = "pré-BT" if t_val <= welge.breakthrough_time_norm else "pós-BT"
+        ax.set_title(f"t = {t_val:.2f} ({regime})")
+        ax.set_xlabel("x")
+        ax.set_xlim(0.0, 1.0)
+        ax.set_ylim(-0.05, 1.15)
+        ax.grid(True, alpha=0.35)
+        if idx == 0:
+            ax.set_ylabel("S(x, t)")
+            ax.legend(fontsize=8)
+
+    # Bottom-left: 2D heatmap of final local window MSE over space-time
+    ax_heat = fig.add_subplot(gs_bot[0, 0])
+    log_win = np.log10(np.maximum(window_map, 1.0e-10))
+    im = ax_heat.imshow(
+        log_win,
+        origin="lower",
+        aspect="auto",
+        extent=[0.0, 1.0, 0.0, 1.0],
+        cmap="inferno",
+    )
+    t_line = np.linspace(0.0, welge.breakthrough_time_norm, 100)
+    ax_heat.plot(
+        welge.shock_speed * t_line,
+        t_line,
+        color="cyan",
+        linestyle=":",
+        lw=1.5,
+        label="Frente analítica (validação)",
+    )
+    ax_heat.set_xlabel("x")
+    ax_heat.set_ylabel("t")
+    ax_heat.set_title("Mapa de Erro por Janela Deslizante (5×5)")
+    ax_heat.legend(loc="lower right", fontsize=8)
+    cbar = fig.colorbar(im, ax=ax_heat)
+    cbar.set_label("log10(Window MSE)")
+
+    # Bottom-right: bar comparison between Baseline PIANN and Strategy 1 Top-k
+    ax_bar = fig.add_subplot(gs_bot[0, 1])
+    metric_keys = [
+        ("raw_global_mse", "Raw MSE"),
+        ("global_mse", "Sym MSE"),
+        ("pre_breakthrough_mse", "Pre-BT MSE"),
+        ("post_breakthrough_mse", "Post-BT MSE"),
+    ]
+    labels = [label for _, label in metric_keys]
+    base_vals = [float(baseline_metrics[key]) for key, _ in metric_keys]
+    strat_vals = [float(strategy_metrics[key]) for key, _ in metric_keys]
+
+    x_pos = np.arange(len(labels))
+    width = 0.36
+    bars_base = ax_bar.bar(
+        x_pos - width / 2, base_vals, width, color="#ff7f0e", alpha=0.88, label="PIANN Baseline"
+    )
+    bars_strat = ax_bar.bar(
+        x_pos + width / 2, strat_vals, width, color="#17becf", alpha=0.88, label="PIANN (Janela Top-k)"
+    )
+
+    for bar in [*bars_base, *bars_strat]:
+        height = bar.get_height()
+        ax_bar.annotate(
+            f"{height:.5f}",
+            xy=(bar.get_x() + bar.get_width() / 2.0, height),
+            xytext=(0, 3),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+            fontsize=7.5,
+        )
+
+    ax_bar.set_xticks(x_pos)
+    ax_bar.set_xticklabels(labels)
+    ax_bar.set_ylabel("MSE contra Welge")
+    ax_bar.set_title("Comparação Quantitativa: Global MSE vs Janela Top-k")
+    ax_bar.grid(True, axis="y", alpha=0.35)
+    ax_bar.legend(fontsize=8.5)
+
+    fig.suptitle(
+        "Estratégia 1 — Janela Deslizante Espaço-Temporal (Top-k 15%, λ = 1.0)",
+        fontsize=13,
+    )
+    fig.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
