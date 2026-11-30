@@ -1,0 +1,48 @@
+{
+  "device": "cuda (NVIDIA GeForce RTX 3060)",
+  "epochs": 3000,
+  "piann_epochs": 800,
+  "sr_iterations": 200,
+  "gif_fps": 5,
+  "welge_reference_only": {
+    "s_entry": 0.0,
+    "s_shock": 0.832746349656219,
+    "shock_speed": 3.554043285763529,
+    "breakthrough_time_norm": 0.28136967380383665,
+    "breakthrough_time_s": 1227.7779997231871
+  },
+  "models": [
+    {
+      "name": "Symbolic (Vanilla PINN)",
+      "global_mse": 0.0014012143500099917,
+      "relative_l2_error": 0.05219759152432712,
+      "pre_breakthrough_mse": 0.003427160859935994,
+      "post_breakthrough_mse": 0.0006473737881770608,
+      "source_pinn_name": "Vanilla PINN",
+      "raw_global_mse": 0.001542162157237786,
+      "raw_pre_breakthrough_mse": 0.0028865742903828396,
+      "equation_str": "x/sqrt(x*(x + Min(sqrt(t*(x + 0.09587272)), 2*t*(sqrt(t) + 2*t - x) + t)) + 0.00010742539)",
+      "latex_expr": "\\frac{x}{\\sqrt{x \\left(x + \\min\\left(\\sqrt{t \\left(x + 0.09587272\\right)}, 2 t \\left(\\sqrt{t} + 2 t - x\\right) + t\\right)\\right) + 0.00010742539}}",
+      "distillation_mse": 0.0002515812177795253,
+      "sr_elapsed_seconds": 53.91473889350891,
+      "pinn_elapsed_seconds": 55.879746198654175,
+      "final_loss": 0.055973369628190994
+    },
+    {
+      "name": "Symbolic (PIANN (Upwind))",
+      "global_mse": 0.0004875326611107643,
+      "relative_l2_error": 0.030459705041015826,
+      "pre_breakthrough_mse": 0.0015958397682089352,
+      "post_breakthrough_mse": 7.513931893470067e-05,
+      "source_pinn_name": "PIANN (Upwind)",
+      "raw_global_mse": 0.0006234002765295502,
+      "raw_pre_breakthrough_mse": 0.0018374185950106197,
+      "equation_str": "sqrt(Min(0.9944264, Max(0, sqrt(x)/(sqrt(t) + sqrt(Min(x, 2*t + 0.029563285)) - 0.050638802) - 0.03784734)))",
+      "latex_expr": "\\sqrt{\\min\\left(0.9944264, \\max\\left(0, \\frac{\\sqrt{x}}{\\sqrt{t} + \\sqrt{\\min\\left(x, 2 t + 0.029563285\\right)} - 0.050638802} - 0.03784734\\right)\\right)}",
+      "distillation_mse": 4.920689111761505e-05,
+      "sr_elapsed_seconds": 29.599106073379517,
+      "pinn_elapsed_seconds": 150.26117134094238,
+      "final_loss": 0.0022256725933402777
+    }
+  ]
+}
