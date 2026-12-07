@@ -1,11 +1,9 @@
 """
-CLI runner for staged evaluation of sliding-window training strategies on PIANN.
-
-Stage 1: Space-time sliding-window Top-k residual aggregation (`--strategy 1`).
-Stages 2 and 3 will be added incrementally after validating Stage 1.
+CLI runner for the decoupled Multi-Window Time-Marching strategy + PySR symbolic
+regression distillation on Buckley-Leverett (reporting ONLY the symbolic result).
 
 Usage:
-    python run_window_strategies.py --strategy 1 --piann-epochs 800 --sr-iterations 200
+    python run_strategy.py --sr-iterations 250
 """
 
 # Import PySR (juliacall) before PyTorch to avoid Julia/Torch initialization conflicts.
@@ -15,57 +13,45 @@ import argparse
 from dataclasses import asdict
 import json
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List
 
 import numpy as np
 import sympy as sp
 import torch
 
 from pinn_buckley_leverett import (
-    PIANN,
-    PIANNConfig,
     ReservoirParams,
-    SlidingWindowConfig,
     SymbolicConfig,
+    TimeMarchingConfig,
     WelgeSolution,
-    compute_piann_residual_map,
-    compute_sliding_window_map,
-    evaluate_model,
     evaluate_predictions,
     fit_symbolic_regression,
     get_device,
     inlet_saturation,
+    normalize_symbolic_shock_width,
     predict_symbolic_frames,
     predict_symbolic_profile,
-    save_strategy1_sliding_window_plot,
+    save_strategy_plot,
+    save_window_convergence_plot,
     set_global_seed,
     solve_upwind_buckley_leverett,
-    train_piann_sliding_window,
+    train_piann_time_marching,
 )
 
 
 def parse_args() -> argparse.Namespace:
-    """Parse command-line options for staged sliding-window experiments."""
+    """Parse command-line options for the Multi-Window Time-Marching experiment."""
     parser = argparse.ArgumentParser(
-        description="Run sliding-window PIANN loss strategies and save diagnostic plots."
-    )
-    parser.add_argument(
-        "--strategy",
-        choices=["1"],
-        default="1",
-        help="Sliding-window strategy stage to execute (currently Stage 1).",
-    )
-    parser.add_argument(
-        "--piann-epochs",
-        type=int,
-        default=800,
-        help="Number of Adam training epochs for PIANN.",
+        description=(
+            "Train the Multi-Window Time-Marching PIANN, distill via gradient-weighted "
+            "PySR, and evaluate ONLY the symbolic equation."
+        )
     )
     parser.add_argument(
         "--sr-iterations",
         type=int,
-        default=200,
-        help="Number of PySR symbolic regression iterations.",
+        default=300,
+        help="Number of PySR evolutionary iterations.",
     )
     parser.add_argument(
         "--seed",
@@ -82,7 +68,7 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _load_baseline_piann_record(output_dir: Path) -> Dict[str, object]:
+def _load_baseline_piann_record(output_dir: Path) -> Dict[str, Any]:
     """Load the saved Symbolic (PIANN (Upwind)) entry from metrics_summary.json."""
     summary_path = output_dir / "metrics_summary.json"
     if not summary_path.exists():
@@ -124,13 +110,24 @@ def _evaluate_equation_str(
     return profiles
 
 
-def run_strategy1(args: argparse.Namespace) -> None:
-    """Train, distill, evaluate, and plot Strategy 1 (Top-k sliding window)."""
+def main() -> None:
+    """Train Multi-Window Time-Marching, distill symbolically, and export results."""
+    args = parse_args()
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+
     params = ReservoirParams()
     s_entry = inlet_saturation(params)
-    piann_cfg = PIANNConfig(seed=args.seed, n_epochs=args.piann_epochs)
-    win_cfg = SlidingWindowConfig()
-    sr_cfg = SymbolicConfig(niterations=args.sr_iterations, random_state=args.seed)
+    tm_cfg = TimeMarchingConfig()
+    sr_cfg = SymbolicConfig(
+        grid_nx=65,
+        grid_nt=65,
+        niterations=args.sr_iterations,
+        populations=36,
+        maxsize=32,
+        parsimony=1.0e-4,
+        model_selection="accuracy",
+        random_state=args.seed,
+    )
 
     device = get_device()
     gpu_name = f" ({torch.cuda.get_device_name(0)})" if device.type == "cuda" else ""
@@ -150,36 +147,7 @@ def run_strategy1(args: argparse.Namespace) -> None:
     )
 
     set_global_seed(args.seed)
-    model = PIANN(hidden_dim=piann_cfg.hidden_dim, n_spatial=piann_cfg.n_spatial).to(device)
-    train_res = train_piann_sliding_window(model, params, piann_cfg, win_cfg, device)
-
-    _, raw_metrics = evaluate_model(
-        train_res.model,
-        train_res.name,
-        welge,
-        x_grid,
-        t_frames,
-        device,
-        s_entry=s_entry,
-    )
-
-    # Extract final 2D sliding-window error map on PIANN's native grid for inspection
-    t_native = torch.linspace(0.0, 1.0, piann_cfg.n_time, device=device)[:, None]
-    dx_native = 1.0 / (piann_cfg.n_spatial - 1)
-    dt_native = 1.0 / (piann_cfg.n_time - 1)
-    train_res.model.eval()
-    with torch.no_grad():
-        u_native = train_res.model(t_native, train_res.model.x_grid, s_inlet=s_entry)
-        res_map = compute_piann_residual_map(u_native, params, dx_native, dt_native)
-        window_map_np = (
-            compute_sliding_window_map(
-                res_map,
-                window_t=win_cfg.window_t,
-                window_x=win_cfg.window_x,
-            )
-            .cpu()
-            .numpy()
-        )
+    train_res = train_piann_time_marching(params, tm_cfg, device)
 
     sr_res = fit_symbolic_regression(
         train_res.model,
@@ -188,89 +156,111 @@ def run_strategy1(args: argparse.Namespace) -> None:
         device,
         s_entry=s_entry,
     )
+
     sym_frames = predict_symbolic_frames(sr_res, x_grid, t_frames)
     sym_metrics = evaluate_predictions(sym_frames, sr_res.name, welge, x_grid, t_frames)
+    norm_res = normalize_symbolic_shock_width(
+        sr_res.equation_str,
+        x_grid,
+        t_frames,
+        params,
+        ref_frame_index=1,
+    )
+    norm_metrics = evaluate_predictions(norm_res.frames, norm_res.name, welge, x_grid, t_frames)
     strategy_snaps = [predict_symbolic_profile(sr_res, x_grid, tv) for tv in t_snapshots]
 
-    baseline_metrics_dict = {
+    baseline_metrics = {
         "name": str(baseline_record["name"]),
-        "raw_global_mse": float(baseline_record["raw_global_mse"]),
-        "raw_pre_breakthrough_mse": float(baseline_record["raw_pre_breakthrough_mse"]),
         "global_mse": float(baseline_record["global_mse"]),
         "relative_l2_error": float(baseline_record["relative_l2_error"]),
         "pre_breakthrough_mse": float(baseline_record["pre_breakthrough_mse"]),
         "post_breakthrough_mse": float(baseline_record["post_breakthrough_mse"]),
         "distillation_mse": float(baseline_record["distillation_mse"]),
     }
-    strategy_metrics_dict = {
+    strategy_metrics = {
         **asdict(sym_metrics),
-        "source_pinn_name": sr_res.source_pinn_name,
-        "raw_global_mse": raw_metrics.global_mse,
-        "raw_pre_breakthrough_mse": raw_metrics.pre_breakthrough_mse,
-        "raw_post_breakthrough_mse": raw_metrics.post_breakthrough_mse,
-        "raw_relative_l2_error": raw_metrics.relative_l2_error,
         "equation_str": sr_res.equation_str,
         "latex_expr": sr_res.latex_expr,
         "distillation_mse": sr_res.distillation_mse,
         "sr_elapsed_seconds": sr_res.elapsed_seconds,
-        "pinn_elapsed_seconds": train_res.elapsed_seconds,
-        "final_loss": train_res.final_loss,
+        "training_elapsed_seconds": train_res.elapsed_seconds,
+    }
+    norm_strategy_metrics = {
+        **asdict(norm_metrics),
+        "equation_str": norm_res.equation_str,
+        "latex_expr": norm_res.latex_expr,
+        "t_ref": norm_res.t_ref,
+        "xi_start": norm_res.xi_start,
+        "xi_end": norm_res.xi_end,
+        "xi_center": norm_res.xi_center,
+        "width_coeff": norm_res.width_coeff,
+        "w_ref": norm_res.w_ref,
+        "ref_frame_index": 1,
     }
 
-    plot_path = args.output_dir / "strategy1_sliding_window.png"
-    save_strategy1_sliding_window_plot(
+    plot_path = args.output_dir / "strategy_time_marching.png"
+    stage_epochs = train_res.stage_epochs_used or list(tm_cfg.window_epochs)
+    save_strategy_plot(
         x_grid=x_grid,
         t_snapshots=t_snapshots,
         welge=welge,
         upwind_at_snapshots=upwind_snaps,
         baseline_snaps=baseline_snaps,
         strategy_snaps=strategy_snaps,
-        window_map=window_map_np,
-        baseline_metrics=baseline_metrics_dict,
-        strategy_metrics=strategy_metrics_dict,
+        loss_history=train_res.loss_history,
+        window_bounds=tm_cfg.window_bounds,
+        stage_epochs_used=stage_epochs,
+        baseline_metrics=baseline_metrics,
+        strategy_metrics=strategy_metrics,
         output_path=plot_path,
+    )
+    save_window_convergence_plot(
+        loss_history=train_res.loss_history,
+        window_bounds=tm_cfg.window_bounds,
+        stage_epochs_used=stage_epochs,
+        output_path=args.output_dir / "strategy_window_convergence.png",
     )
 
     payload = {
-        "strategy": "1 - Space-Time Sliding Window (Top-k)",
+        "strategy": "Estratégia — Multi-Window Time-Marching Desacoplado (Regressão Simbólica)",
         "device": f"{device}{gpu_name}",
-        "piann_epochs": piann_cfg.n_epochs,
         "sr_iterations": sr_cfg.niterations,
-        "window_config": asdict(win_cfg),
-        "baseline": baseline_metrics_dict,
-        "strategy1": strategy_metrics_dict,
-        "window_map_stats": {
-            "shape": list(window_map_np.shape),
-            "min": float(window_map_np.min()),
-            "median": float(np.median(window_map_np)),
-            "max": float(window_map_np.max()),
+        "time_marching_config": {
+            "n_spatial": tm_cfg.n_spatial,
+            "n_time_per_window": tm_cfg.n_time_per_window,
+            "window_bounds": list(tm_cfg.window_bounds),
+            "window_epochs": list(tm_cfg.window_epochs),
+            "stage_epochs_used": train_res.stage_epochs_used,
         },
+        "symbolic_config": {
+            "grid_nx": sr_cfg.grid_nx,
+            "grid_nt": sr_cfg.grid_nt,
+            "model_selection": sr_cfg.model_selection,
+            "maxsize": sr_cfg.maxsize,
+            "parsimony": sr_cfg.parsimony,
+        },
+        "baseline": baseline_metrics,
+        "strategy_symbolic": strategy_metrics,
+        "strategy_symbolic_normalized": norm_strategy_metrics,
     }
-    metrics_path = args.output_dir / "strategy1_metrics.json"
+    metrics_path = args.output_dir / "strategy_metrics.json"
     metrics_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    print("\n=== Strategy 1 Summary (vs Baseline PIANN Upwind) ===")
+    print("\n=== Resultado Simbólico: Baseline vs Estratégia ===")
     print(
-        f"Baseline  | Raw MSE={baseline_metrics_dict['raw_global_mse']:.6f} | "
-        f"Sym MSE={baseline_metrics_dict['global_mse']:.6f} | "
-        f"Pre-BT={baseline_metrics_dict['pre_breakthrough_mse']:.6f}"
+        f"Symbolic (PIANN Baseline) | Global MSE={baseline_metrics['global_mse']:.6f} | "
+        f"Rel L2={baseline_metrics['relative_l2_error']:.4f} | "
+        f"Pre-BT={baseline_metrics['pre_breakthrough_mse']:.6f} | "
+        f"Distill={baseline_metrics['distillation_mse']:.4e}"
     )
     print(
-        f"Top-k 15% | Raw MSE={raw_metrics.global_mse:.6f} | "
-        f"Sym MSE={sym_metrics.global_mse:.6f} | "
-        f"Pre-BT={sym_metrics.pre_breakthrough_mse:.6f} | "
-        f"Distill={sr_res.distillation_mse:.4e}"
+        f"{strategy_metrics['name']:<25} | Global MSE={strategy_metrics['global_mse']:.6f} | "
+        f"Rel L2={strategy_metrics['relative_l2_error']:.4f} | "
+        f"Pre-BT={strategy_metrics['pre_breakthrough_mse']:.6f} | "
+        f"Distill={strategy_metrics['distillation_mse']:.4e}"
     )
     print(f"Equation: S(x, t) = {sr_res.equation_str}")
     print(f"Saved: {plot_path} & {metrics_path}")
-
-
-def main() -> None:
-    """Dispatch the requested sliding-window strategy."""
-    args = parse_args()
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    if args.strategy == "1":
-        run_strategy1(args)
 
 
 if __name__ == "__main__":

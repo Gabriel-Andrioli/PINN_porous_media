@@ -4,7 +4,7 @@ Evaluation metrics and visualization generators (PNG charts, NPZ frames, and GIF
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import matplotlib
 matplotlib.use("Agg")
@@ -15,7 +15,7 @@ import torch
 import torch.nn as nn
 
 from .config import ReservoirParams
-from .models import PIANN
+from .models import MultiWindowPIANN, PIANN
 from .physics import compute_co2_volume_and_pressure_drop
 from .reference import WelgeSolution
 from .trainers import TrainingResult
@@ -23,10 +23,17 @@ from .trainers import TrainingResult
 _MODEL_STYLES: Dict[str, Tuple[str, str, float]] = {
     "Vanilla PINN": ("#d62728", "--", 1.8),
     "Symbolic (Vanilla PINN)": ("#d62728", "--", 1.8),
+    "PINN Baseline (Vanilla)": ("#d62728", "--", 1.8),
+    "Symbolic (PINN Baseline)": ("#d62728", "--", 1.8),
     "PIANN (Upwind)": ("#ff7f0e", "--", 2.0),
     "Symbolic (PIANN (Upwind))": ("#ff7f0e", "--", 2.0),
-    "PIANN (Janela Top-k)": ("#17becf", "--", 2.1),
-    "Symbolic (PIANN (Janela Top-k))": ("#17becf", "--", 2.1),
+    "PIANN Baseline (Upwind)": ("#ff7f0e", "--", 2.0),
+    "Symbolic (PIANN Baseline)": ("#ff7f0e", "--", 2.0),
+    "Estratégia": ("#c2185b", "--", 2.1),
+    "Symbolic (Estratégia)": ("#c2185b", "--", 2.1),
+    "PIANN Estratégia (Multi-Window)": ("#c2185b", "--", 2.1),
+    "Symbolic (PIANN Estratégia)": ("#c2185b", "--", 2.1),
+    "Symbolic (PIANN Estratégia Normalizada)": ("#6a1b9a", "--", 2.2),
 }
 
 
@@ -100,7 +107,7 @@ def evaluate_model(
     model.eval()
     predictions: List[np.ndarray] = []
 
-    if isinstance(model, PIANN):
+    if isinstance(model, (PIANN, MultiWindowPIANN)):
         x_tensor = torch.tensor(x_grid, dtype=torch.float32, device=device)
         t_tensor = torch.tensor(t_frames[:, None], dtype=torch.float32, device=device)
         with torch.no_grad():
@@ -136,7 +143,7 @@ def save_loss_comparison_plot(
 
     ax.set_xlabel("Iteration (Adam epoch / L-BFGS step)")
     ax.set_ylabel("Total Loss (log)")
-    ax.set_title("Training Loss Comparison — Buckley-Leverett (PINN vs PIANN)")
+    ax.set_title("Comparação de Loss de Treinamento — Buckley-Leverett")
     ax.grid(True, alpha=0.4)
     ax.legend()
     fig.tight_layout()
@@ -297,6 +304,7 @@ def save_simulation_frames(
     analytic_frames: Sequence[np.ndarray],
     upwind_frames: Sequence[np.ndarray],
     symbolic_predictions: Dict[str, List[np.ndarray]],
+    extra_arrays: Optional[Dict[str, np.ndarray]] = None,
 ) -> None:
     """
     Save precomputed frame arrays to NPZ for interactive playback in notebooks/figures.ipynb.
@@ -306,37 +314,32 @@ def save_simulation_frames(
         [symbolic_predictions[name] for name in symbolic_predictions],
         dtype=np.float32,
     )
-    np.savez_compressed(
-        output_path,
-        x_grid=np.asarray(x_grid, dtype=np.float32),
-        t_frames=np.asarray(t_frames, dtype=np.float32),
-        analytic_frames=np.asarray(analytic_frames, dtype=np.float32),
-        upwind_frames=np.asarray(upwind_frames, dtype=np.float32),
-        model_names=model_names,
-        model_frames=model_frames,
-    )
+    arrays: Dict[str, np.ndarray] = {
+        "x_grid": np.asarray(x_grid, dtype=np.float32),
+        "t_frames": np.asarray(t_frames, dtype=np.float32),
+        "analytic_frames": np.asarray(analytic_frames, dtype=np.float32),
+        "upwind_frames": np.asarray(upwind_frames, dtype=np.float32),
+        "model_names": model_names,
+        "model_frames": model_frames,
+    }
+    if extra_arrays:
+        arrays.update(extra_arrays)
+    np.savez_compressed(output_path, **arrays)
 
 
-def save_strategy1_sliding_window_plot(
+def _plot_strategy_snapshots(
+    fig: plt.Figure,
+    gs_top,
     x_grid: np.ndarray,
     t_snapshots: Sequence[float],
     welge: WelgeSolution,
     upwind_at_snapshots: Sequence[np.ndarray],
     baseline_snaps: Sequence[np.ndarray],
     strategy_snaps: Sequence[np.ndarray],
-    window_map: np.ndarray,
-    baseline_metrics: Dict[str, float],
-    strategy_metrics: Dict[str, float],
-    output_path: Path,
+    strategy_label: str,
+    strategy_color: str,
 ) -> None:
-    """
-    Save Strategy 1 diagnostic figure: snapshots, sliding-window heatmap, and error bars.
-    """
-    fig = plt.figure(figsize=(15.5, 8.6))
-    gs_top = fig.add_gridspec(1, 3, top=0.90, bottom=0.54, left=0.06, right=0.97, wspace=0.18)
-    gs_bot = fig.add_gridspec(1, 2, top=0.42, bottom=0.08, left=0.06, right=0.97, wspace=0.34)
-
-    # Top row: three spatial saturation snapshot panels
+    """Plot top-row saturation snapshot comparisons for a staged strategy figure."""
     for idx, t_val in enumerate(t_snapshots):
         ax = fig.add_subplot(gs_top[0, idx])
         analytic = welge.evaluate(x_grid, t_val)
@@ -353,10 +356,10 @@ def save_strategy1_sliding_window_plot(
         ax.plot(
             x_grid,
             strategy_snaps[idx],
-            color="#17becf",
+            color=strategy_color,
             linestyle="--",
             lw=2.1,
-            label="Symbolic (PIANN - Janela Top-k)",
+            label=strategy_label,
         )
         regime = "pré-BT" if t_val <= welge.breakthrough_time_norm else "pós-BT"
         ax.set_title(f"t = {t_val:.2f} ({regime})")
@@ -368,39 +371,21 @@ def save_strategy1_sliding_window_plot(
             ax.set_ylabel("S(x, t)")
             ax.legend(fontsize=8)
 
-    # Bottom-left: 2D heatmap of final local window MSE over space-time
-    ax_heat = fig.add_subplot(gs_bot[0, 0])
-    log_win = np.log10(np.maximum(window_map, 1.0e-10))
-    im = ax_heat.imshow(
-        log_win,
-        origin="lower",
-        aspect="auto",
-        extent=[0.0, 1.0, 0.0, 1.0],
-        cmap="inferno",
-    )
-    t_line = np.linspace(0.0, welge.breakthrough_time_norm, 100)
-    ax_heat.plot(
-        welge.shock_speed * t_line,
-        t_line,
-        color="cyan",
-        linestyle=":",
-        lw=1.5,
-        label="Frente analítica (validação)",
-    )
-    ax_heat.set_xlabel("x")
-    ax_heat.set_ylabel("t")
-    ax_heat.set_title("Mapa de Erro por Janela Deslizante (5×5)")
-    ax_heat.legend(loc="lower right", fontsize=8)
-    cbar = fig.colorbar(im, ax=ax_heat)
-    cbar.set_label("log10(Window MSE)")
 
-    # Bottom-right: bar comparison between Baseline PIANN and Strategy 1 Top-k
-    ax_bar = fig.add_subplot(gs_bot[0, 1])
+def _plot_metric_comparison_bars(
+    ax_bar: plt.Axes,
+    baseline_metrics: Dict[str, float],
+    strategy_metrics: Dict[str, float],
+    strategy_label: str,
+    strategy_color: str,
+    title: str,
+) -> None:
+    """Plot bottom-right grouped symbolic MSE bar comparison against Baseline."""
     metric_keys = [
-        ("raw_global_mse", "Raw MSE"),
-        ("global_mse", "Sym MSE"),
+        ("global_mse", "Global MSE"),
         ("pre_breakthrough_mse", "Pre-BT MSE"),
         ("post_breakthrough_mse", "Post-BT MSE"),
+        ("distillation_mse", "Distill MSE"),
     ]
     labels = [label for _, label in metric_keys]
     base_vals = [float(baseline_metrics[key]) for key, _ in metric_keys]
@@ -409,10 +394,20 @@ def save_strategy1_sliding_window_plot(
     x_pos = np.arange(len(labels))
     width = 0.36
     bars_base = ax_bar.bar(
-        x_pos - width / 2, base_vals, width, color="#ff7f0e", alpha=0.88, label="PIANN Baseline"
+        x_pos - width / 2,
+        base_vals,
+        width,
+        color="#ff7f0e",
+        alpha=0.88,
+        label="Symbolic (PIANN Baseline)",
     )
     bars_strat = ax_bar.bar(
-        x_pos + width / 2, strat_vals, width, color="#17becf", alpha=0.88, label="PIANN (Janela Top-k)"
+        x_pos + width / 2,
+        strat_vals,
+        width,
+        color=strategy_color,
+        alpha=0.88,
+        label=strategy_label,
     )
 
     for bar in [*bars_base, *bars_strat]:
@@ -429,13 +424,117 @@ def save_strategy1_sliding_window_plot(
 
     ax_bar.set_xticks(x_pos)
     ax_bar.set_xticklabels(labels)
-    ax_bar.set_ylabel("MSE contra Welge")
-    ax_bar.set_title("Comparação Quantitativa: Global MSE vs Janela Top-k")
+    ax_bar.set_ylabel("Erro Simbólico (MSE)")
+    ax_bar.set_title(title)
     ax_bar.grid(True, axis="y", alpha=0.35)
     ax_bar.legend(fontsize=8.5)
 
+
+def _plot_window_convergence_axis(
+    ax_loss: plt.Axes,
+    loss_history: Sequence[float],
+    window_bounds: Sequence[float],
+    stage_epochs_used: Sequence[int],
+) -> None:
+    """Draw the multi-window decoupled CN residual convergence curve on an axis."""
+    epochs_axis = np.arange(1, len(loss_history) + 1)
+    ax_loss.semilogy(
+        epochs_axis,
+        loss_history,
+        color="#c2185b",
+        lw=1.7,
+        label="Resíduo CN por janela",
+    )
+
+    cursor = 0
+    y_top = float(max(loss_history)) * 0.70
+    for idx, n_ep in enumerate(stage_epochs_used):
+        t_a = window_bounds[idx]
+        t_b = window_bounds[idx + 1]
+        if idx > 0:
+            ax_loss.axvline(cursor, color="#555555", linestyle=":", lw=1.2)
+        ax_loss.text(
+            cursor + n_ep * 0.5,
+            y_top,
+            f"[{t_a:.2f},{t_b:.2f}]",
+            ha="center",
+            va="top",
+            fontsize=7.5,
+            color="#333333",
+        )
+        cursor += n_ep
+
+    ax_loss.set_xlabel("Época Adam (acumulada entre janelas)")
+    ax_loss.set_ylabel("Residual MSE (log)")
+    ax_loss.set_title("Convergência por Janela Desacoplada (Multi-Window)")
+    ax_loss.grid(True, alpha=0.35)
+    ax_loss.legend(loc="lower left", fontsize=8.5)
+
+
+def save_window_convergence_plot(
+    loss_history: Sequence[float],
+    window_bounds: Sequence[float],
+    stage_epochs_used: Sequence[int],
+    output_path: Path,
+) -> None:
+    """Save standalone multi-window decoupled convergence chart."""
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    _plot_window_convergence_axis(ax, loss_history, window_bounds, stage_epochs_used)
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=150)
+    plt.close(fig)
+
+
+def save_strategy_plot(
+    x_grid: np.ndarray,
+    t_snapshots: Sequence[float],
+    welge: WelgeSolution,
+    upwind_at_snapshots: Sequence[np.ndarray],
+    baseline_snaps: Sequence[np.ndarray],
+    strategy_snaps: Sequence[np.ndarray],
+    loss_history: Sequence[float],
+    window_bounds: Sequence[float],
+    stage_epochs_used: Sequence[int],
+    baseline_metrics: Dict[str, float],
+    strategy_metrics: Dict[str, float],
+    output_path: Path,
+) -> None:
+    """
+    Save diagnostic figure for the Multi-Window Time-Marching strategy showing ONLY
+    the distilled Symbolic Regression predictions, window training curve, and symbolic metrics.
+    """
+    fig = plt.figure(figsize=(15.5, 8.6))
+    gs_top = fig.add_gridspec(1, 3, top=0.90, bottom=0.54, left=0.06, right=0.97, wspace=0.18)
+    gs_bot = fig.add_gridspec(1, 2, top=0.42, bottom=0.08, left=0.06, right=0.97, wspace=0.34)
+
+    _plot_strategy_snapshots(
+        fig,
+        gs_top,
+        x_grid,
+        t_snapshots,
+        welge,
+        upwind_at_snapshots,
+        baseline_snaps,
+        strategy_snaps,
+        strategy_label="Symbolic (Estratégia)",
+        strategy_color="#c2185b",
+    )
+
+    ax_loss = fig.add_subplot(gs_bot[0, 0])
+    _plot_window_convergence_axis(ax_loss, loss_history, window_bounds, stage_epochs_used)
+
+    ax_bar = fig.add_subplot(gs_bot[0, 1])
+    _plot_metric_comparison_bars(
+        ax_bar,
+        baseline_metrics,
+        strategy_metrics,
+        strategy_label="Symbolic (Estratégia)",
+        strategy_color="#c2185b",
+        title="Comparação Simbólica: Baseline vs Estratégia",
+    )
+
     fig.suptitle(
-        "Estratégia 1 — Janela Deslizante Espaço-Temporal (Top-k 15%, λ = 1.0)",
+        "Estratégia (Regressão Simbólica) — Multi-Window Time-Marching Desacoplado",
         fontsize=13,
     )
     fig.savefig(output_path, dpi=150, bbox_inches="tight")
