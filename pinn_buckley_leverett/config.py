@@ -123,15 +123,22 @@ class PIANNConfig:
 
 
 @dataclass
-class SlidingWindowConfig:
+class TimeMarchingConfig:
     """
-    Hyperparameters for Strategy 1: sliding-window Top-k residual aggregation.
+    Hyperparameters for the decoupled warm-started Multi-Window Time-Marching strategy.
     """
 
-    window_t: int = 5
-    window_x: int = 5
-    top_k_fraction: float = 0.15
-    window_weight: float = 1.0
+    n_spatial: int = 81
+    n_time_per_window: int = 51
+    hidden_dim: int = 48
+    window_bounds: Tuple[float, ...] = (0.0, 0.12, 0.25, 0.45, 0.70, 1.00)
+    window_epochs: Tuple[int, ...] = (600, 450, 400, 250, 250)
+    lr_initial: float = 3.0e-3
+    lr_warmstart: float = 2.0e-3
+    lr_min: float = 1.0e-4
+    early_stop_loss: float = 5.0e-4
+    early_stop_min_epochs: int = 150
+    grad_clip_norm: float = 1.0
 
 
 @dataclass
@@ -146,6 +153,7 @@ class SymbolicConfig:
     populations: int = 24
     maxsize: int = 30
     parsimony: float = 1.0e-4
+    model_selection: str = "best"
     verbosity: int = 0
     random_state: int = 42
 

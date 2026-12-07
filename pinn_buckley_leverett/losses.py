@@ -9,7 +9,6 @@ from typing import Tuple
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 from .config import ReservoirParams
 from .physics import fractional_flow_derivative_torch, fractional_flow_torch
@@ -96,35 +95,28 @@ def compute_piann_residual_loss(
     return torch.mean(residual_map ** 2)
 
 
-def compute_sliding_window_map(
-    residual_map: torch.Tensor,
-    window_t: int = 5,
-    window_x: int = 5,
+def compute_crank_nicolson_flux(
+    u_grid: torch.Tensor,
+    params: ReservoirParams,
 ) -> torch.Tensor:
     """
-    Aggregate squared PDE residuals over a sliding space-time window via 2D average pooling.
+    Evaluate fractional flow with implicit first step (t = dt) and Crank-Nicolson
+    temporal averaging afterwards to cut numerical diffusion without t = 0 ringing.
     """
-    sq_map = (residual_map ** 2).unsqueeze(0).unsqueeze(0)
-    pooled = F.avg_pool2d(sq_map, kernel_size=(window_t, window_x), stride=1)
-    return pooled.squeeze(0).squeeze(0)
+    fw = fractional_flow_torch(u_grid, params)
+    return torch.cat([fw[1:2], 0.5 * (fw[2:] + fw[1:-1])], dim=0)
 
 
-def compute_piann_sliding_window_loss(
+def compute_piann_cn_residual_map(
     u_grid: torch.Tensor,
     params: ReservoirParams,
     dx: float,
     dt: float,
-    window_t: int = 5,
-    window_x: int = 5,
-    top_k_fraction: float = 0.15,
-    window_weight: float = 1.0,
 ) -> torch.Tensor:
     """
-    Compute global residual MSE augmented with the worst Top-k sliding windows.
+    Compute the 2D Crank-Nicolson upwind conservative PDE residual tensor (n_t - 1, n_x - 1).
     """
-    residual_map = compute_piann_residual_map(u_grid, params, dx, dt)
-    global_mse = torch.mean(residual_map ** 2)
-    window_map = compute_sliding_window_map(residual_map, window_t=window_t, window_x=window_x)
-    k = max(1, int(top_k_fraction * window_map.numel()))
-    topk_mse = torch.topk(window_map.reshape(-1), k=k).values.mean()
-    return global_mse + window_weight * topk_mse
+    fw_t = compute_crank_nicolson_flux(u_grid, params)
+    du_dt = (u_grid[1:, 1:] - u_grid[:-1, 1:]) / dt
+    df_dx = (fw_t[:, 1:] - fw_t[:, :-1]) / dx
+    return du_dt + df_dx

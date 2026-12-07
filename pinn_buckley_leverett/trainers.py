@@ -7,7 +7,7 @@ with Adam followed by L-BFGS refinement.
 
 from dataclasses import dataclass
 import time
-from typing import Callable, List
+from typing import Callable, Dict, List, Optional
 
 import torch
 import torch.nn as nn
@@ -15,28 +15,29 @@ import torch.nn as nn
 from .config import (
     PIANNConfig,
     ReservoirParams,
-    SlidingWindowConfig,
+    TimeMarchingConfig,
     TrainingConfig,
 )
 from .losses import (
     compute_ic_bc_losses,
+    compute_piann_cn_residual_map,
     compute_piann_residual_loss,
-    compute_piann_sliding_window_loss,
     compute_strong_pde_loss,
 )
-from .models import PIANN
+from .models import MultiWindowPIANN, PIANN
 from .physics import inlet_saturation
 
 
 @dataclass
 class TrainingResult:
-    """Container holding a trained PINN model and its optimization history."""
+    """Container holding a trained PINN/PIANN model and its optimization history."""
 
     name: str
     model: nn.Module
     loss_history: List[float]
     elapsed_seconds: float
     final_loss: float
+    stage_epochs_used: Optional[List[int]] = None
 
 
 def train_vanilla_pinn(
@@ -205,30 +206,109 @@ def train_piann(
     )
 
 
-def train_piann_sliding_window(
-    model: PIANN,
+def train_piann_time_marching(
     params: ReservoirParams,
-    piann_config: PIANNConfig,
-    window_config: SlidingWindowConfig,
+    tm_config: TimeMarchingConfig,
     device: torch.device,
 ) -> TrainingResult:
     """
-    Train an Attention-GRU PIANN using Strategy 1 sliding-window Top-k residual loss.
+    Train the decoupled Multi-Window Time-Marching PIANN with chained hard ICs,
+    warm-starting across windows, and Crank-Nicolson upwind residuals.
     """
-    return _run_piann_loop(
-        model=model,
-        model_name="PIANN (Janela Top-k)",
-        params=params,
-        config=piann_config,
-        device=device,
-        loss_fn=lambda u_grid, dx, dt: compute_piann_sliding_window_loss(
-            u_grid,
-            params,
-            dx,
-            dt,
-            window_t=window_config.window_t,
-            window_x=window_config.window_x,
-            top_k_fraction=window_config.top_k_fraction,
-            window_weight=window_config.window_weight,
-        ),
+    start_time = time.time()
+    n_windows = len(tm_config.window_bounds) - 1
+    if len(tm_config.window_epochs) != n_windows:
+        raise ValueError("window_epochs length must equal len(window_bounds) - 1.")
+
+    s_entry = inlet_saturation(params)
+    dx = 1.0 / (tm_config.n_spatial - 1)
+    tau_grid = torch.linspace(0.0, 1.0, tm_config.n_time_per_window, device=device)[:, None]
+
+    ic_curr = torch.ones(tm_config.n_spatial, device=device)
+    ic_curr[0] = s_entry
+
+    trained_windows: List[PIANN] = []
+    ic_profiles: List[torch.Tensor] = []
+    loss_history: List[float] = []
+    stage_epochs_used: List[int] = []
+    prev_state: Optional[Dict[str, torch.Tensor]] = None
+
+    print(
+        f"=== Training Estratégia Multi-Window Time-Marching "
+        f"(n_x={tm_config.n_spatial}, windows={tm_config.window_bounds}) ==="
+    )
+    for k in range(n_windows):
+        t_a = tm_config.window_bounds[k]
+        t_b = tm_config.window_bounds[k + 1]
+        n_ep_budget = tm_config.window_epochs[k]
+        dt = (t_b - t_a) / (tm_config.n_time_per_window - 1)
+
+        win_model = PIANN(
+            hidden_dim=tm_config.hidden_dim,
+            n_spatial=tm_config.n_spatial,
+        ).to(device)
+        if prev_state is not None:
+            win_model.load_state_dict(prev_state)
+
+        lr = tm_config.lr_initial if k == 0 else tm_config.lr_warmstart
+        optimizer = torch.optim.Adam(win_model.parameters(), lr=lr)
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer,
+            T_max=n_ep_budget,
+            eta_min=tm_config.lr_min,
+        )
+
+        win_start = time.time()
+        epochs_ran = 0
+        for ep in range(n_ep_budget):
+            optimizer.zero_grad()
+            u_grid = win_model.forward_with_ic(tau_grid, ic_curr, s_inlet=s_entry)
+            res_map = compute_piann_cn_residual_map(u_grid, params, dx, dt)
+            loss = torch.mean(res_map ** 2)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(win_model.parameters(), tm_config.grad_clip_norm)
+            optimizer.step()
+            scheduler.step()
+
+            loss_val = float(loss.item())
+            loss_history.append(loss_val)
+            epochs_ran = ep + 1
+            if (
+                loss_val < tm_config.early_stop_loss
+                and epochs_ran >= tm_config.early_stop_min_epochs
+            ):
+                break
+
+        win_model.eval()
+        with torch.no_grad():
+            u_end = win_model.forward_with_ic(tau_grid[-1:], ic_curr, s_inlet=s_entry)[0].detach()
+
+        print(
+            f"Janela {k + 1}/{n_windows} [{t_a:.2f}, {t_b:.2f}]  "
+            f"ep={epochs_ran}/{n_ep_budget}  dt={dt:.4f}  "
+            f"loss={loss_history[-1]:.6f}  ({time.time() - win_start:.1f}s)"
+        )
+
+        trained_windows.append(win_model)
+        ic_profiles.append(ic_curr.clone())
+        stage_epochs_used.append(epochs_ran)
+        prev_state = {key: val.detach().clone() for key, val in win_model.state_dict().items()}
+        ic_curr = u_end
+
+    stitched_model = MultiWindowPIANN(
+        window_bounds=tm_config.window_bounds,
+        windows=trained_windows,
+        ic_profiles=torch.stack(ic_profiles, dim=0),
+    ).to(device)
+
+    elapsed = time.time() - start_time
+    print(f"Estratégia finished in {elapsed:.1f}s | final window loss={loss_history[-1]:.6f}\n")
+
+    return TrainingResult(
+        name="Estratégia",
+        model=stitched_model,
+        loss_history=loss_history,
+        elapsed_seconds=elapsed,
+        final_loss=loss_history[-1],
+        stage_epochs_used=stage_epochs_used,
     )

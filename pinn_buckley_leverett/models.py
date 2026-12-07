@@ -150,3 +150,96 @@ class PIANN(nn.Module):
         if return_attention:
             return u_pred, torch.stack(attn_list, dim=1)
         return u_pred
+
+    def forward_with_ic(
+        self,
+        tau: torch.Tensor,
+        ic_profile: torch.Tensor,
+        s_inlet: float = 0.0,
+    ) -> torch.Tensor:
+        """
+        Evaluate on local normalized time `tau` in [0, 1] with an arbitrary hard IC
+        profile at `tau = 0` on the native spatial grid.
+        """
+        u_pred = self.forward(tau, x_grid=None, s_inlet=s_inlet)
+        is_t0 = tau.view(-1, 1) <= 1.0e-12
+        if is_t0.any():
+            ic_row = ic_profile.view(1, -1).expand_as(u_pred)
+            u_pred = torch.where(is_t0, ic_row, u_pred)
+        return u_pred
+
+
+class MultiWindowPIANN(nn.Module):
+    """
+    Decoupled Multi-Window Time-Marching PIANN with chained hard initial conditions.
+
+    Partitions t in [0, 1] into contiguous sub-intervals [t_k, t_{k+1}], each solved
+    by its own PIANN whose t = 0 state is locked to the final profile of window k - 1.
+    """
+
+    def __init__(
+        self,
+        window_bounds: Sequence[float],
+        windows: Sequence[PIANN],
+        ic_profiles: torch.Tensor,
+    ) -> None:
+        super().__init__()
+        if len(window_bounds) != len(windows) + 1:
+            raise ValueError("window_bounds must have length len(windows) + 1.")
+        self.window_bounds = tuple(float(b) for b in window_bounds)
+        self.windows = nn.ModuleList(list(windows))
+        self.n_spatial = windows[0].n_spatial
+        self.register_buffer("x_grid", windows[0].x_grid.clone())
+        self.register_buffer("ic_profiles", ic_profiles.clone().detach())
+
+    def forward(
+        self,
+        t: torch.Tensor,
+        x_grid: Optional[torch.Tensor] = None,
+        s_inlet: float = 0.0,
+    ) -> torch.Tensor:
+        """Evaluate the stitched multi-window solution at times `t` along `x_grid`."""
+        t_flat = t.view(-1)
+        n_times = t_flat.shape[0]
+        native_x = self.x_grid
+        out_native = torch.empty(
+            (n_times, self.n_spatial),
+            dtype=native_x.dtype,
+            device=native_x.device,
+        )
+
+        n_wins = len(self.windows)
+        for k, win_model in enumerate(self.windows):
+            t_a = self.window_bounds[k]
+            t_b = self.window_bounds[k + 1]
+            if k == 0:
+                mask = t_flat <= t_b + 1.0e-12
+            elif k == n_wins - 1:
+                mask = t_flat > t_a + 1.0e-12
+            else:
+                mask = (t_flat > t_a + 1.0e-12) & (t_flat <= t_b + 1.0e-12)
+
+            if mask.any():
+                tau = ((t_flat[mask] - t_a) / (t_b - t_a)).clamp(0.0, 1.0)[:, None]
+                out_native[mask] = win_model.forward_with_ic(
+                    tau,
+                    self.ic_profiles[k],
+                    s_inlet=s_inlet,
+                )
+
+        if x_grid is not None and (
+            x_grid.shape != native_x.shape
+            or not torch.allclose(x_grid, native_x, atol=1.0e-6)
+        ):
+            out_interp = _interp_1d_batch(native_x, out_native, x_grid)
+            is_t0 = t_flat.view(-1, 1) <= 1.0e-12
+            if is_t0.any():
+                ic_interp = torch.where(
+                    x_grid.view(1, -1) <= 1.0e-12,
+                    torch.full((1, x_grid.shape[0]), s_inlet, dtype=out_interp.dtype, device=out_interp.device),
+                    torch.ones((1, x_grid.shape[0]), dtype=out_interp.dtype, device=out_interp.device),
+                ).expand(n_times, -1)
+                out_interp = torch.where(is_t0, ic_interp, out_interp)
+            return out_interp
+
+        return out_native
