@@ -1,0 +1,181 @@
+% ==============================================================================
+% Literature References: PINNs, Shock Capturing, Weak/Control-Volume Forms,
+% Adaptive Weighting (RBA / SA-PINN / PINNs-WE), and Temporal Causality / Time-Marching
+% ==============================================================================
+
+% ------------------------------------------------------------------------------
+% 1. Core PINNs & Hyperbolic Buckley-Leverett Benchmarks
+% ------------------------------------------------------------------------------
+
+@article{raissi2019pinn,
+  author  = {Raissi, Maziar and Perdikaris, Paris and Karniadakis, George Em.},
+  title   = {Physics-informed neural networks: A deep learning framework for solving forward and inverse problems involving nonlinear partial differential equations},
+  journal = {Journal of Computational Physics},
+  year    = {2019},
+  volume  = {378},
+  pages   = {686--707},
+  doi     = {10.1016/j.jcp.2018.10.045}
+}
+
+@article{fuks2020limitations,
+  author  = {Fuks, Olga and Tchelepi, Hamdi A.},
+  title   = {Limitations of physics informed machine learning for nonlinear two-phase transport in porous media},
+  journal = {Journal of Machine Learning for Modeling and Computing},
+  year    = {2020},
+  volume  = {1},
+  number  = {1},
+  pages   = {19--37},
+  doi     = {10.1615/JMachLearnModelComput.2020033905}
+}
+
+@article{rodrigueztorrado2022piann,
+  author  = {Rodriguez-Torrado, Ruben and Ruiz, Pablo and Cueto-Felgueroso, Luis and Green, Michael Cerny and Friesen, Tyler and Matringe, Sebastien and Togelius, Julian},
+  title   = {Physics-informed attention-based neural network for hyperbolic partial differential equations: application to the Buckley--Leverett problem},
+  journal = {Scientific Reports},
+  year    = {2022},
+  volume  = {12},
+  number  = {1},
+  pages   = {7557},
+  doi     = {10.1038/s41598-022-11058-2}
+}
+
+% ------------------------------------------------------------------------------
+% 2. Strategy 1: Local Residual Weighting, Attention Masks & Minimax Losses
+% ------------------------------------------------------------------------------
+
+@article{mcclenny2023sapinn,
+  author  = {McClenny, Levi D. and Braga-Neto, Ulisses M.},
+  title   = {Self-adaptive physics-informed neural networks},
+  journal = {Journal of Computational Physics},
+  year    = {2023},
+  volume  = {474},
+  pages   = {111722},
+  doi     = {10.1016/j.jcp.2022.111722}
+}
+
+@article{anagnostopoulos2024rba,
+  author  = {Anagnostopoulos, Sokratis J. and Toscano, Juan Diego and Stergiopulos, Nikolaos and Karniadakis, George Em.},
+  title   = {Residual-based attention in physics-informed neural networks},
+  journal = {Computer Methods in Applied Mechanics and Engineering},
+  year    = {2024},
+  volume  = {421},
+  pages   = {116805},
+  doi     = {10.1016/j.cma.2024.116805}
+}
+
+@article{liu2024pinnswe,
+  author  = {Liu, Li and Liu, Shengping and Xie, Hui and Xiong, Fansheng and Yu, Tengchao and Xiao, Mengjuan and Liu, Lufeng and Yong, Heng},
+  title   = {Discontinuity computing using physics-informed neural networks},
+  journal = {Journal of Scientific Computing},
+  year    = {2024},
+  volume  = {98},
+  number  = {1},
+  pages   = {22},
+  doi     = {10.1007/s10915-023-02427-w}
+}
+
+@article{wang2021gradient,
+  author  = {Wang, Sifan and Teng, Yujun and Perdikaris, Paris},
+  title   = {Understanding and mitigating gradient flow pathologies in physics-informed neural networks},
+  journal = {SIAM Journal on Scientific Computing},
+  year    = {2021},
+  volume  = {43},
+  number  = {5},
+  pages   = {A3055--A3081},
+  doi     = {10.1137/20M1318043}
+}
+
+@article{wang2022minimax,
+  author  = {Wang, Chuwei and Li, Shanda and He, Di and Wang, Liwei},
+  title   = {Is $L^2$ physics informed loss always suitable for training physics informed neural network?},
+  journal = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year    = {2022},
+  volume  = {35},
+  pages   = {8278--8290}
+}
+
+% ------------------------------------------------------------------------------
+% 3. Strategy 2: Control-Volume, Weak/Variational Forms & Conservative PINNs
+% ------------------------------------------------------------------------------
+
+@article{patel2022cvpinn,
+  author  = {Patel, Ravi G. and Manickam, Indu and Trask, Nathaniel A. and Wood, Mitchell A. and Lee, Myoungkyu and Tomas, Ignacio and Cyr, Eric C.},
+  title   = {Thermodynamically consistent physics-informed neural networks for hyperbolic systems},
+  journal = {Journal of Computational Physics},
+  year    = {2022},
+  volume  = {449},
+  pages   = {110754},
+  doi     = {10.1016/j.jcp.2021.110754}
+}
+
+@article{deryck2024wpinn,
+  author  = {De Ryck, Tim and Mishra, Siddhartha and Molinaro, Roberto},
+  title   = {{wPINNs}: Weak physics informed neural networks for approximating entropy solutions of hyperbolic conservation laws},
+  journal = {SIAM Journal on Numerical Analysis},
+  year    = {2024},
+  volume  = {62},
+  number  = {2},
+  pages   = {811--841},
+  doi     = {10.1137/22M1527518}
+}
+
+@article{kharazmi2019vpinn,
+  author  = {Kharazmi, Ehsan and Zhang, Zhongqiang and Karniadakis, George Em.},
+  title   = {Variational physics-informed neural networks for solving partial differential equations},
+  journal = {arXiv preprint arXiv:1912.00873},
+  year    = {2019}
+}
+
+@article{jagtap2020cpinn,
+  author  = {Jagtap, Ameya D. and Kharazmi, Ehsan and Karniadakis, George Em.},
+  title   = {Conservative physics-informed neural networks on discrete domains for conservation laws: Applications to forward and inverse problems},
+  journal = {Computer Methods in Applied Mechanics and Engineering},
+  year    = {2020},
+  volume  = {365},
+  pages   = {113028},
+  doi     = {10.1016/j.cma.2020.113028}
+}
+
+% ------------------------------------------------------------------------------
+% 4. Strategy 3: Temporal Causality, Time-Marching & Backward Compatibility
+% ------------------------------------------------------------------------------
+
+@article{mattey2022bcpinn,
+  author  = {Mattey, Revanth and Ghosh, Susanta},
+  title   = {A novel sequential method to train physics informed neural networks for {Allen Cahn} and {Cahn Hilliard} equations},
+  journal = {Computer Methods in Applied Mechanics and Engineering},
+  year    = {2022},
+  volume  = {390},
+  pages   = {114474},
+  doi     = {10.1016/j.cma.2021.114474}
+}
+
+@article{wang2024causal,
+  author  = {Wang, Sifan and Sankaran, Shyam and Perdikaris, Paris},
+  title   = {Respecting causality for training physics-informed neural networks},
+  journal = {Computer Methods in Applied Mechanics and Engineering},
+  year    = {2024},
+  volume  = {421},
+  pages   = {116813},
+  doi     = {10.1016/j.cma.2024.116813}
+}
+
+@inproceedings{krishnapriyan2021failure,
+  author    = {Krishnapriyan, Aditi S. and Gholami, Amir and Zhe, Shandian and Kirby, Robert M. and Mahoney, Michael W.},
+  title     = {Characterizing possible failure modes in physics-informed neural networks},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2021},
+  volume    = {34},
+  pages     = {26548--26560}
+}
+
+@article{wight2020adaptive,
+  author  = {Wight, Colby L. and Zhao, Jia},
+  title   = {Solving {Allen-Cahn} and {Cahn-Hilliard} equations using the adaptive physics informed neural networks},
+  journal = {Communications in Computational Physics},
+  year    = {2021},
+  volume  = {29},
+  number  = {3},
+  pages   = {930--954},
+  doi     = {10.4208/cicp.OA-2020-0086}
+}
