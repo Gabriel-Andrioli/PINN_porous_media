@@ -1,0 +1,74 @@
+{
+  "strategy": "Estratégia — Multi-Window Time-Marching Desacoplado (Regressão Simbólica)",
+  "device": "cuda (NVIDIA GeForce RTX 3060)",
+  "sr_iterations": 300,
+  "time_marching_config": {
+    "n_spatial": 81,
+    "n_time_per_window": 51,
+    "window_bounds": [
+      0.0,
+      0.12,
+      0.25,
+      0.45,
+      0.7,
+      1.0
+    ],
+    "window_epochs": [
+      600,
+      450,
+      400,
+      250,
+      250
+    ],
+    "stage_epochs_used": [
+      600,
+      450,
+      400,
+      250,
+      185
+    ]
+  },
+  "symbolic_config": {
+    "grid_nx": 65,
+    "grid_nt": 65,
+    "model_selection": "accuracy",
+    "maxsize": 32,
+    "parsimony": 0.0001
+  },
+  "baseline": {
+    "name": "Symbolic (PIANN (Upwind))",
+    "global_mse": 0.0004875326611107643,
+    "relative_l2_error": 0.030459705041015826,
+    "pre_breakthrough_mse": 0.0015958397682089352,
+    "post_breakthrough_mse": 7.513931893470067e-05,
+    "distillation_mse": 4.920689111761505e-05
+  },
+  "strategy_symbolic": {
+    "name": "Symbolic (Estratégia)",
+    "global_mse": 0.00029601735308663223,
+    "relative_l2_error": 0.023731602238980177,
+    "pre_breakthrough_mse": 0.000853178743011346,
+    "post_breakthrough_mse": 8.87014870681342e-05,
+    "equation_str": "Min(0.9995045, 0.55106763573026*(x/((t + 0.00030185783)*Min((2*t + 0.00030185783)/(x - 0.0025238555), tanh(0.175710053110121*x/(t + 0.0025024512)) + 0.22113186)))**(1/4))",
+    "latex_expr": "\\min\\left(0.9995045, 0.55106763573026 \\sqrt[4]{\\frac{x}{\\left(t + 0.00030185783\\right) \\min\\left(\\frac{2 t + 0.00030185783}{x - 0.0025238555}, \\tanh{\\left(\\frac{0.175710053110121 x}{t + 0.0025024512} \\right)} + 0.22113186\\right)}}\\right)",
+    "distillation_mse": 8.194712565208235e-05,
+    "sr_elapsed_seconds": 46.937289237976074,
+    "training_elapsed_seconds": 189.4948649406433
+  },
+  "strategy_symbolic_normalized": {
+    "name": "Symbolic (PIANN Estratégia Normalizada)",
+    "global_mse": 0.00011181884636990533,
+    "relative_l2_error": 0.014585824161782151,
+    "pre_breakthrough_mse": 0.00017088249932816342,
+    "post_breakthrough_mse": 8.984167317613487e-05,
+    "equation_str": "Min(0.999505, Max(0.55106763573026*(x/((t + 0.00030185783)*(tanh(0.175710053110121*x/(t + 0.0025024512)) + 0.22113186)))**(1/4), 0.55106763573026*(x_eff*(x_eff - 0.0025238555)/((t + 0.00030185783)*(2*t + 0.00030185783)))**(1/4))) [x_eff = 3.4761*t + Max(1, t/0.016949)*(x - 3.4761*t)]",
+    "latex_expr": "\\min\\!\\left(0.99950,\\; \\max\\!\\left(0.55106763573026 \\sqrt[4]{\\frac{x}{\\left(t + 0.00030185783\\right) \\left(\\tanh{\\left(\\frac{0.175710053110121 x}{t + 0.0025024512} \\right)} + 0.22113186\\right)}},\\; 0.55106763573026 \\sqrt[4]{\\frac{x_{\\mathrm{eff}} \\left(x_{\\mathrm{eff}} - 0.0025238555\\right)}{\\left(t + 0.00030185783\\right) \\left(2 t + 0.00030185783\\right)}}\\right)\\right),\\quad x_{\\mathrm{eff}} = 3.4761t + \\max\\!\\left(1, \\frac{t}{0.0169}\\right)(x - 3.4761t)",
+    "t_ref": 0.016949152573943138,
+    "xi_start": 2.8971700467833013,
+    "xi_end": 4.652397946152859,
+    "xi_center": 3.4761060620358903,
+    "width_coeff": 1.7552278993695576,
+    "w_ref": 0.029749625468456345,
+    "ref_frame_index": 1
+  }
+}
